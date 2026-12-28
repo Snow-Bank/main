@@ -1,61 +1,82 @@
+//! Snowbank: SOL presale with a stepped price, vested SNOW claims, SOL referrals and a
+//! stake-to-earn farm. UNAUDITED: do not deploy to mainnet without an audit.
+//!
+//! Invariants the program is built around:
+//! - SNOW's mint authority is the config PDA. The only mint paths are a vested `claim`
+//!   and a farm `harvest`, each drawing from its own bucket under `max_supply`.
+//! - `withdraw` never mints and cannot be paused.
+//! - Referral SOL owed (`liabilities`) can never be withdrawn by the authority.
+#![allow(unexpected_cfgs)]
 use anchor_lang::prelude::*;
 
 pub mod errors;
-pub mod state { pub mod config; pub mod presale; pub mod vesting; pub mod farm; pub mod timelock; }
-pub mod ix { pub mod admin; pub mod presale; pub mod vesting; pub mod farm; }
-pub mod util { pub mod math; pub mod token; }
+pub mod ix;
+pub mod math;
+pub mod state;
 
-use ix::*;
+pub use ix::*;
 
-declare_id!("SNOWBnk111111111111111111111111111111111111");
+declare_id!("EXLdboEBFeVjiHZCZTNJUtofxWVG39CUenN6gom43yrU");
 
 #[program]
 pub mod snowbank {
     use super::*;
 
-    pub fn init_global(ctx: Context<admin::InitGlobal>, args: admin::InitArgs) -> Result<()> {
-        admin::init_global(ctx, args)
+    pub fn init_global(ctx: Context<InitGlobal>, args: GlobalArgs) -> Result<()> {
+        ix::admin::init_global(ctx, args)
     }
-    pub fn pause(ctx: Context<admin::Pause>) -> Result<()> { admin::pause(ctx) }
-    pub fn unpause(ctx: Context<admin::Unpause>) -> Result<()> { admin::unpause(ctx) }
-
-    pub fn presale_buy(ctx: Context<presale::Buy>, lamports_in: u64, referrer: Option<Pubkey>) -> Result<()> {
-        presale::buy(ctx, lamports_in, referrer)
+    pub fn set_paused(ctx: Context<Admin>, paused: bool) -> Result<()> {
+        ix::admin::set_paused(ctx, paused)
     }
-    pub fn presale_claim_referral(ctx: Context<presale::ClaimReferral>) -> Result<()> {
-        presale::claim_referral(ctx)
+    pub fn set_treasury(ctx: Context<Admin>, treasury: Pubkey) -> Result<()> {
+        ix::admin::set_treasury(ctx, treasury)
     }
-    pub fn presale_withdraw_free(ctx: Context<presale::WithdrawFree>) -> Result<()> {
-        presale::withdraw_free(ctx)
+    pub fn transfer_authority(ctx: Context<TransferAuthority>) -> Result<()> {
+        ix::admin::transfer_authority(ctx)
     }
 
-    pub fn vesting_configure(ctx: Context<vesting::Configure>, upon_bps: u16, int_bps: u16, int_secs: u64) -> Result<()> {
-        vesting::configure(ctx, upon_bps, int_bps, int_secs)
+    pub fn init_presale(ctx: Context<InitPresale>, args: PresaleArgs) -> Result<()> {
+        ix::presale::init(ctx, args)
     }
-    pub fn vesting_begin(ctx: Context<vesting::Begin>, initial_forfeit_after_secs: u64) -> Result<()> {
-        vesting::begin(ctx, initial_forfeit_after_secs)
+    pub fn presale_buy(ctx: Context<Buy>, lamports_in: u64, min_tokens: u64, referrer: Option<Pubkey>) -> Result<()> {
+        ix::presale::buy(ctx, lamports_in, min_tokens, referrer)
     }
-    pub fn vesting_claim(ctx: Context<vesting::Claim>) -> Result<()> { vesting::claim(ctx) }
-    pub fn vesting_forfeit_unclaimed(ctx: Context<vesting::ForfeitUnclaimed>, user: Pubkey) -> Result<()> {
-        vesting::forfeit_unclaimed(ctx, user)
+    pub fn presale_claim_referral(ctx: Context<ClaimReferral>) -> Result<()> {
+        ix::presale::claim_referral(ctx)
+    }
+    pub fn presale_withdraw_free(ctx: Context<WithdrawFree>) -> Result<()> {
+        ix::presale::withdraw_free(ctx)
     }
 
-    pub fn add_pool(ctx: Context<farm::AddPool>, alloc: u64, fee_bps: u16, sweeps_enabled: bool) -> Result<()> {
-        farm::add_pool(ctx, alloc, fee_bps, sweeps_enabled)
+    pub fn vesting_configure(ctx: Context<PresaleAdmin>, terms: VestingTerms) -> Result<()> {
+        ix::vesting::configure(ctx, terms)
     }
-    pub fn set_alloc_point(ctx: Context<farm::SetAllocPoint>, alloc: u64) -> Result<()> {
-        farm::set_alloc_point(ctx, alloc)
+    pub fn vesting_begin(ctx: Context<PresaleAdmin>, claim_window_secs: i64) -> Result<()> {
+        ix::vesting::begin(ctx, claim_window_secs)
     }
-    pub fn set_deposit_fee_bps(ctx: Context<farm::SetDepositFeeBps>, bps: u16) -> Result<()> {
-        farm::set_deposit_fee_bps(ctx, bps)
+    pub fn vesting_claim(ctx: Context<Claim>) -> Result<()> {
+        ix::vesting::claim(ctx)
     }
-    pub fn set_emission_per_sec_tokens(ctx: Context<farm::SetEmissionTokens>, tokens_per_sec: u64) -> Result<()> {
-        farm::set_emission_per_sec_tokens(ctx, tokens_per_sec)
+    pub fn vesting_forfeit_unclaimed(ctx: Context<ForfeitUnclaimed>) -> Result<()> {
+        ix::vesting::forfeit_unclaimed(ctx)
     }
-    pub fn deposit(ctx: Context<farm::Deposit>, amount: u64) -> Result<()> { farm::deposit(ctx, amount) }
-    pub fn withdraw(ctx: Context<farm::Withdraw>, amount: u64) -> Result<()> { farm::withdraw(ctx, amount) }
-    pub fn harvest(ctx: Context<farm::Harvest>) -> Result<()> { farm::harvest(ctx) }
-    pub fn sweep_inactive(ctx: Context<farm::SweepInactive>, users: Vec<Pubkey>) -> Result<()> {
-        farm::sweep_inactive(ctx, users)
+
+    pub fn add_pool(ctx: Context<AddPool>, deposit_fee_bps: u16) -> Result<()> {
+        ix::farm::add_pool(ctx, deposit_fee_bps)
+    }
+    pub fn set_emission(ctx: Context<PoolAdmin>, per_sec: u64) -> Result<()> {
+        ix::farm::set_emission(ctx, per_sec)
+    }
+    pub fn set_deposit_fee(ctx: Context<PoolAdmin>, bps: u16) -> Result<()> {
+        ix::farm::set_deposit_fee(ctx, bps)
+    }
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        ix::farm::deposit(ctx, amount)
+    }
+    pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
+        ix::farm::withdraw(ctx, amount)
+    }
+    pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
+        ix::farm::harvest(ctx)
     }
 }
